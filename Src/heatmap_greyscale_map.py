@@ -1,0 +1,97 @@
+import os
+import cv2
+import numpy as np
+import pandas as pd
+import constants
+
+# --- Configuration (edit these paths) ---
+images_folder = "/path/to/input/images"
+masks_folder = "/path/to/Results/YYYYMMDD_HHMMSS/mask_processed/for_vis"
+file_path = "/path/to/Cache/YYYYMMDD_HHMMSS/scored_descriptions_YYYYMMDD_HHMMSS.csv"
+output_folder = "/path/to/output/greyscale_maps"
+# ----------------------------------------
+
+os.makedirs(output_folder, exist_ok=True)
+df = pd.read_csv(file_path)
+
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+
+
+def resolve_image_path(folder, base_name):
+    for ext in IMAGE_EXTENSIONS:
+        path = os.path.join(folder, base_name + ext)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def extract_image_base(mask_filename):
+    """Mask naming: {image_stem}_{object}_mask_{id}.png -> image_stem."""
+    parts = str(mask_filename).split("_")
+    return parts[0] if parts else ""
+
+
+def create_greyscale_map(saliency_map):
+    greyscale_map = cv2.normalize(saliency_map, None, 0, 255, cv2.NORM_MINMAX)
+    greyscale_map = greyscale_map.astype(np.uint8)
+    return cv2.cvtColor(greyscale_map, cv2.COLOR_GRAY2RGB)
+
+
+def place_on_psychopy_background(image_rgb):
+    background = np.ones(constants.BACKGROUND_SIZE, np.uint8) * 128
+    aspect_ratio = image_rgb.shape[1] / image_rgb.shape[0]
+    dim = (int(aspect_ratio * constants.IMG_HEIGHT), constants.IMG_HEIGHT)
+    h, w = constants.IMG_HEIGHT, dim[0]
+    start = [constants.Psych2CV[0] - int(h / 2), constants.Psych2CV[1] - int(w / 2)]
+    if start[1] < 0:
+        start[1] = 0
+
+    resized = cv2.resize(image_rgb, dim, interpolation=cv2.INTER_AREA)
+    if resized.shape[1] > 1280:
+        resized = resized[:, :1280, :]
+
+    background[start[0]:start[0] + h, start[1]:start[1] + w, :] = resized
+    return background[start[0]:start[0] + h, start[1]:start[1] + w]
+
+
+saliency_maps = {}
+
+for _, row in df.iterrows():
+    mask_filename = row["img_fn"]
+    if isinstance(mask_filename, str) and mask_filename.startswith("processed_"):
+        mask_filename = mask_filename[len("processed_"):]
+
+    score = row["representative_similarity_score"]
+    if pd.isna(score):
+        continue
+
+    image_base = extract_image_base(mask_filename)
+    image_path = resolve_image_path(images_folder, image_base)
+    mask_path = os.path.join(masks_folder, mask_filename)
+
+    if image_path is None or not os.path.exists(mask_path):
+        continue
+
+    mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if mask is None:
+        continue
+
+    if image_base not in saliency_maps:
+        saliency_maps[image_base] = np.zeros_like(mask, dtype=np.float32)
+    saliency_maps[image_base] = np.maximum(
+        saliency_maps[image_base], mask.astype(np.float32) * (1 - float(score))
+    )
+
+for image_base, saliency_map in saliency_maps.items():
+    image_path = resolve_image_path(images_folder, image_base)
+    output_path = os.path.join(output_folder, f"saliency_{image_base}.jpg")
+
+    if image_path is None:
+        print(f"File missing: {image_base}")
+        continue
+
+    greyscale_map = create_greyscale_map(saliency_map)
+    final_map = place_on_psychopy_background(greyscale_map)
+
+    cv2.imwrite(output_path, cv2.cvtColor(final_map, cv2.COLOR_RGB2BGR))
+    print(f"Saved: {output_path}")
