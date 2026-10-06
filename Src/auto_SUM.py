@@ -99,7 +99,8 @@ def json_to_csv(json_file_path, csv_file_path):
 def compute_similarity_scores(csv_file_path, output_csv_path, google_api_key=None):
     """
     Compute similarity scores between original and inpainted image descriptions.
-    Uses jasper model (dunzhang/stella_en_400M_v5) for embeddings.
+    Score is the mean pairwise cosine similarity between all Caption and Original_Caption
+    sentences, using the jasper embedding model (infgrad/jasper_en_vision_language_v1).
     
     Args:
         csv_file_path (str): Path to input CSV file
@@ -154,76 +155,36 @@ def compute_similarity_scores(csv_file_path, output_csv_path, google_api_key=Non
             else:
                 raise ValueError(f"Unsupported model_type: {model_type}")
         
-        def scorer(ref, cand, model_type="jasper"):
+        def compute_mean_pairwise_cross_similarity(row, model_type="jasper"):
             """
-            Calculate cosine similarity between two embeddings.
-            
-            Args:
-                ref (numpy.ndarray): Reference embedding
-                cand (numpy.ndarray): Candidate embedding
-                model_type (str): Type of model used
-            
-            Returns:
-                float: Similarity score
-            """
-            if model_type == "jasper":
-                # Convert to numpy arrays if they're lists
-                if isinstance(ref, list):
-                    ref = np.array(ref)
-                if isinstance(cand, list):
-                    cand = np.array(cand)
-                score = ref.dot(cand) / (np.sqrt(np.sum(ref ** 2) * np.sum(cand ** 2)))
-                return float(score)
-            else:
-                raise ValueError(f"Unsupported model_type: {model_type}")
-        
-        def find_representative_sentence(sentences, model_type="jasper"):
-            """
-            Find the most representative sentence from a list of sentences.
-            
-            Args:
-                sentences (list): List of sentences
-                model_type (str): Type of model to use
-            
-            Returns:
-                tuple: (representative_sentence, representative_embedding)
-            """
-            if not sentences or len(sentences) == 0:
-                return None, None
-            
-            embeddings = [np.array(get_embedding(sentence, model_type=model_type)) for sentence in sentences]
-            similarity_matrix = np.zeros((len(sentences), len(sentences)))
-            
-            for i in range(len(sentences)):
-                for j in range(len(sentences)):
-                    if i != j:
-                        similarity_matrix[i, j] = scorer(embeddings[i], embeddings[j], model_type=model_type)
-            
-            mean_similarities = similarity_matrix.mean(axis=1)
-            best_idx = np.argmax(mean_similarities)
-            return sentences[best_idx], embeddings[best_idx]
-        
-        def compute_representative_similarity(row, model_type="jasper"):
-            """
-            Compute similarity between representative sentences from two caption lists.
+            Mean cosine similarity over all pairs (caption sentence, original sentence).
             
             Args:
                 row (pandas.Series): Row containing 'Caption' and 'Original_Caption' lists
                 model_type (str): Type of model to use
             
             Returns:
-                float: Similarity score or None if computation fails
+                float: Mean pairwise similarity or None if computation fails
             """
-            if not isinstance(row['Caption'], list) or not isinstance(row['Original_Caption'], list):
+            caps = row["Caption"]
+            origs = row["Original_Caption"]
+            if not isinstance(caps, list) or not isinstance(origs, list):
+                return None
+            if len(caps) == 0 or len(origs) == 0:
                 return None
             
-            rep_caption, rep_caption_emb = find_representative_sentence(row['Caption'], model_type=model_type)
-            rep_original, rep_original_emb = find_representative_sentence(row['Original_Caption'], model_type=model_type)
-            
-            if rep_caption_emb is None or rep_original_emb is None:
+            emb_c = np.asarray(get_embedding(caps, model_type=model_type))
+            emb_o = np.asarray(get_embedding(origs, model_type=model_type))
+            if emb_c.ndim == 1:
+                emb_c = emb_c.reshape(1, -1)
+            if emb_o.ndim == 1:
+                emb_o = emb_o.reshape(1, -1)
+            norm_c = np.linalg.norm(emb_c, axis=1, keepdims=True)
+            norm_o = np.linalg.norm(emb_o, axis=1, keepdims=True)
+            if np.any(norm_c == 0) or np.any(norm_o == 0):
                 return None
-            
-            return scorer(rep_caption_emb, rep_original_emb, model_type=model_type)
+            sim_matrix = (emb_c @ emb_o.T) / (norm_c @ norm_o.T)
+            return float(sim_matrix.mean())
         
         # Load and process CSV
         df = pd.read_csv(csv_file_path)
@@ -232,8 +193,8 @@ def compute_similarity_scores(csv_file_path, output_csv_path, google_api_key=Non
         
         # Apply similarity computation
         tqdm.pandas()
-        df['representative_similarity_score'] = df.progress_apply(
-            lambda row: compute_representative_similarity(row, model_type="jasper"), axis=1
+        df['mean_similarity_score'] = df.progress_apply(
+            lambda row: compute_mean_pairwise_cross_similarity(row, model_type="jasper"), axis=1
         )
         
         # Save results
@@ -271,13 +232,14 @@ def _create_greyscale_map(saliency_map):
 def generate_final_saliency_maps(images_folder, masks_folder, scored_csv_path, output_folder):
     """
     Generate final saliency/greyscale maps from for_vis masks and scored CSV.
-    Combines masks per image weighted by (1 - representative_similarity_score), resizes to
-    original image size, and saves greyscale maps as saliency_{image_base}.jpg in output_folder.
+    Combines masks per image weighted by (1 - mean_similarity_score), where that
+    score is the mean pairwise cosine similarity between Caption and Original_Caption sentences;
+    resizes to original image size, and saves greyscale maps as saliency_{image_base}.jpg in output_folder.
 
     Args:
         images_folder (str): Folder containing original images
         masks_folder (str): Folder containing masks (e.g. for_vis: pre-dilation, after dedup+grouping)
-        scored_csv_path (str): CSV with columns img_fn, representative_similarity_score
+        scored_csv_path (str): CSV with columns img_fn, mean_similarity_score
         output_folder (str): Where to save saliency_*.jpg maps
 
     Returns:
@@ -285,7 +247,7 @@ def generate_final_saliency_maps(images_folder, masks_folder, scored_csv_path, o
     """
     os.makedirs(output_folder, exist_ok=True)
     df = pd.read_csv(scored_csv_path)
-    if "representative_similarity_score" not in df.columns:
+    if "mean_similarity_score" not in df.columns:
         return {'generated': 0, 'failed_rows': len(df), 'failed_outputs': 0}
 
     saliency_maps = {}
@@ -294,7 +256,7 @@ def generate_final_saliency_maps(images_folder, masks_folder, scored_csv_path, o
         mask_filename = row["img_fn"]
         if isinstance(mask_filename, str) and mask_filename.startswith("processed_"):
             mask_filename = mask_filename[len("processed_"):]
-        score = row["representative_similarity_score"]
+        score = row["mean_similarity_score"]
         if pd.isna(score):
             failed_rows.append((index, mask_filename, "missing score", None))
             continue

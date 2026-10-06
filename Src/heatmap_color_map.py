@@ -91,7 +91,7 @@ for _, row in df.iterrows():
     if isinstance(mask_filename, str) and mask_filename.startswith("processed_"):
         mask_filename = mask_filename[len("processed_"):]
 
-    score = row["representative_similarity_score"]
+    score = row["mean_similarity_score"]
     if pd.isna(score):
         continue
 

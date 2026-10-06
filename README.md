@@ -176,7 +176,7 @@ Cache/YYYYMMDD_HHMMSS/
 
 ### Scoring
 
-Each row in `scored_descriptions_*.csv` corresponds to one inpainted image (one object removed). The `representative_similarity_score` column measures how similar the scene description remains after removing that object. Lower similarity means the object is more important for scene understanding. Saliency maps combine masks weighted by `(1 - representative_similarity_score)`.
+Each row in `scored_descriptions_*.csv` corresponds to one inpainted image (one object removed). The `mean_similarity_score` column is the mean pairwise cosine similarity between every inpainted scene description and every original scene description. Lower similarity means the object is more important for scene understanding. Saliency maps combine masks weighted by `(1 - mean_similarity_score)`.
 
 ## Script layout
 
@@ -198,3 +198,7 @@ Each row in `scored_descriptions_*.csv` corresponds to one inpainted image (one 
 
 - `sam3/utils/test.py`, `test.ipynb`, `extract_seg*.py`, `show_boxes.py` — development utilities
 - `sam3/scripts/` — SAM3 training and evaluation
+
+## TODO
+
+- Add support for object removal using the Nano Banana 2 API.
