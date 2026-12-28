@@ -96,7 +96,7 @@ def json_to_csv(json_file_path, csv_file_path):
         return False
 
 
-def compute_similarity_scores(csv_file_path, output_csv_path, google_api_key=None):
+def compute_similarity_scores(csv_file_path, output_csv_path):
     """
     Compute similarity scores between original and inpainted image descriptions.
     Score is the mean pairwise cosine similarity between all Caption and Original_Caption
@@ -105,7 +105,6 @@ def compute_similarity_scores(csv_file_path, output_csv_path, google_api_key=Non
     Args:
         csv_file_path (str): Path to input CSV file
         output_csv_path (str): Path to output CSV file with scores
-        google_api_key (str): Google API key (not used when using jasper model, kept for backward compatibility)
     
     Returns:
         bool: True if successful, False otherwise
@@ -318,7 +317,6 @@ def complete_object_removal_pipeline(
     scene_prompt_text="Make your best guess of what might be happening in this scene in one sentence. Avoid mentioning objects that do not aid in understanding the context of the scene.",
     num_descriptions=3,
     num_namelists=3,
-    google_api_key=None,
     cuda_device=1,
     box_threshold=0.3,
     text_threshold=0.25,
@@ -340,7 +338,6 @@ def complete_object_removal_pipeline(
         prompt_text (str): Prompt for object detection
         scene_prompt_text (str): Prompt for scene description
         num_descriptions (int): Number of descriptions per image
-        google_api_key (str): Google API key for similarity scoring
         cuda_device (int): CUDA device to use
         box_threshold (float): Detection threshold
         text_threshold (float): Text matching threshold
@@ -608,25 +605,21 @@ def complete_object_removal_pipeline(
         print(f"✗ Error merging descriptions: {e}")
         return pipeline_stats
     
-    # Step 7: Compute similarity scores (if API key provided)
-    if google_api_key:
-        print("\nSTEP 7: Computing similarity scores...")
-        scored_csv_path = os.path.join(cache_dir, f"scored_descriptions_{timestamp}.csv")
-        
-        try:
-            success = compute_similarity_scores(merged_csv_path, scored_csv_path, google_api_key)
-            if success:
-                pipeline_stats['file_paths']['scored_csv'] = scored_csv_path
-                pipeline_stats['evaluation_results']['similarity_computed'] = True
-                print(f"✓ Similarity scores computed and saved to {scored_csv_path}")
-            else:
-                pipeline_stats['evaluation_results']['similarity_computed'] = False
-                print("✗ Failed to compute similarity scores")
-        except Exception as e:
-            print(f"✗ Error computing similarity scores: {e}")
+    # Step 7: Compute similarity scores (using local Jasper embedding model)
+    print("\nSTEP 7: Computing similarity scores...")
+    scored_csv_path = os.path.join(cache_dir, f"scored_descriptions_{timestamp}.csv")
+
+    try:
+        success = compute_similarity_scores(merged_csv_path, scored_csv_path)
+        if success:
+            pipeline_stats['file_paths']['scored_csv'] = scored_csv_path
+            pipeline_stats['evaluation_results']['similarity_computed'] = True
+            print(f"✓ Similarity scores computed and saved to {scored_csv_path}")
+        else:
             pipeline_stats['evaluation_results']['similarity_computed'] = False
-    else:
-        print("\nSTEP 7: Skipping similarity computation (no API key provided)")
+            print("✗ Failed to compute similarity scores")
+    except Exception as e:
+        print(f"✗ Error computing similarity scores: {e}")
         pipeline_stats['evaluation_results']['similarity_computed'] = False
 
     # Step 8: Generate final saliency maps (from for_vis masks + scored CSV)
@@ -679,7 +672,6 @@ def example_usage():
         scene_prompt_text="Make your best guess of what might be happening in this scene in one sentence. Avoid mentioning objects that do not aid in understanding the context of the scene.",
         num_descriptions=5,
         num_namelists=2,
-        google_api_key=os.environ.get("GOOGLE_API_KEY", "your-api-key-here"),
         cuda_device=0,
         box_threshold=0.3,
         text_threshold=0.25,

@@ -55,11 +55,6 @@ def parse_args():
         default=0,
         help="CUDA device index (default: 0).",
     )
-    parser.add_argument(
-        "--google-api-key",
-        default=None,
-        help="API key to enable similarity scoring (default: GOOGLE_API_KEY env var).",
-    )
     return parser.parse_args()
 
 
@@ -87,14 +82,11 @@ def main():
     _ensure_src_cwd()
     from auto_SUM import complete_object_removal_pipeline
 
-    google_api_key = args.google_api_key or os.environ.get("GOOGLE_API_KEY")
-
     stats = complete_object_removal_pipeline(
         image_folder=image_folder,
         output_base_dir=output_base_dir,
         num_descriptions=args.num_descriptions,
         num_namelists=args.num_namelists,
-        google_api_key=google_api_key,
         cuda_device=args.cuda_device,
     )
     return stats
